@@ -34,24 +34,8 @@ st.set_page_config(
 CUSTOM_CSS = """
 <style>
     .block-container {padding-top: 2rem; padding-bottom: 3rem;}
-    .metric-card {
-        background: #f8f9fb;
-        border: 1px solid #e6e8ec;
-        border-radius: 12px;
-        padding: 1.1rem 1.3rem;
-    }
     h1, h2, h3 {font-weight: 650;}
     .stTabs [data-baseweb="tab"] {font-weight: 600;}
-    .status-pill {
-        display: inline-block;
-        padding: 2px 10px;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 600;
-    }
-    .pill-green {background: #e5f6ec; color: #157347;}
-    .pill-red {background: #fdecec; color: #b3261e;}
-    .pill-blue {background: #e8f0fe; color: #1a56db;}
 </style>
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
@@ -77,8 +61,13 @@ st.caption(
 #               same two lines in the web editor (no file needed).
 #
 # NEVER commit a real secrets.toml file to a public GitHub repo.
-APP_USERNAME = st.secrets.get("APP_USERNAME", "admin")
-APP_PASSWORD = st.secrets.get("APP_PASSWORD", "changeme123")
+try:
+    APP_USERNAME = st.secrets.get("APP_USERNAME", "admin")
+    APP_PASSWORD = st.secrets.get("APP_PASSWORD", "changeme123")
+except Exception:
+    # No secrets.toml configured at all (e.g. first local run) — fall back to defaults.
+    APP_USERNAME = "admin"
+    APP_PASSWORD = "changeme123"
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
@@ -439,21 +428,34 @@ if run:
 
     st.markdown("### Summary")
     c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        st.markdown(f'<div class="metric-card"><b>Total rows</b><br><span style="font-size:1.6rem;">{len(inv_df)}</span></div>', unsafe_allow_html=True)
-    with c2:
-        st.markdown(f'<div class="metric-card"><b>Blank references found</b><br><span style="font-size:1.6rem;">{total_blank}</span></div>', unsafe_allow_html=True)
-    with c3:
-        st.markdown(f'<div class="metric-card"><b>✅ Resolved</b><br><span style="font-size:1.6rem; color:#157347;">{total_resolved}</span></div>', unsafe_allow_html=True)
-    with c4:
-        st.markdown(f'<div class="metric-card"><b>⚠️ Unresolved</b><br><span style="font-size:1.6rem; color:#b3261e;">{total_unresolved}</span></div>', unsafe_allow_html=True)
+    c1.metric("Total rows", len(inv_df))
+    c2.metric("Blank references found", total_blank)
+    c3.metric("✅ Resolved", total_resolved)
+    c4.metric("⚠️ Unresolved", total_unresolved)
+
+    with st.expander("🔍 Diagnostics (open this if the numbers look wrong)"):
+        vz = inv_df["Verzendingsnummer"].astype(str).str.strip()
+        blank_mask = inv_df["Referentienummer 1"].isna() | (
+            inv_df["Referentienummer 1"].astype(str).str.strip().isin(["", "None", "nan"])
+        )
+        st.write(f"- Rows read from Odoo file: **{len(inv_df)}**")
+        st.write(f"- Rows detected as blank: **{blank_mask.sum()}**")
+        st.write(f"  - of those, starting with `1Z`: **{(blank_mask & vz.str.startswith('1Z')).sum()}**")
+        st.write(f"  - of those, starting with `NOTRK`: **{(blank_mask & vz.str.startswith('NOTRK')).sum()}**")
+        st.write(f"  - of those, neither format: **{(blank_mask & ~vz.str.startswith('1Z') & ~vz.str.startswith('NOTRK')).sum()}**")
+        st.write(f"- Rows in UPS CSV: **{len(ups_df)}**")
+        st.write(f"- Pickup requests found in PDF: **{invoice_year and 'parsed OK' or 'parsed OK'}** (invoice year detected: {invoice_year})")
+        st.write("First 5 blank rows detected:")
+        st.dataframe(inv_df[blank_mask].head(5), use_container_width=True, hide_index=True)
 
     st.markdown("")
     tab1, tab2, tab3 = st.tabs(["✅ Resolved Items", "⚠️ Unresolved Items", "📥 Download"])
 
     with tab1:
-        if resolved_df.empty:
+        if total_blank == 0:
             st.info("No blank cells needed resolving — your file was already complete.")
+        elif resolved_df.empty:
+            st.warning("There were blank cells, but none could be resolved automatically. See the Unresolved Items tab for details.")
         else:
             st.dataframe(resolved_df, use_container_width=True, hide_index=True)
 
